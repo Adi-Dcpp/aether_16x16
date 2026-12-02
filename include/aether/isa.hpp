@@ -154,4 +154,4 @@ namespace aether
         decoded.mode = static_cast<AddrMode>(instruction & 0x03);
         return decoded;
     }
-}
+} // namespace aether
