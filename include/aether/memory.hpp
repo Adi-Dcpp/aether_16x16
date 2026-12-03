@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <cstddef>
 #include <array>
-#include <span> //access an existing array, vector, or other contiguous memory without copying or owning that data.
 
 namespace aether::memory
 {
@@ -109,7 +108,7 @@ namespace aether::memory
         [[nodiscard]] BusFault write8(std::uint16_t addr, std::uint8_t value) noexcept;
         [[nodiscard]] BusFault write16(std::uint16_t addr, std::uint16_t value) noexcept;
 
-        [[nodiscard]] bool load_bytes(std::uint16_t start_addr, std::span<const std::uint8_t> data) noexcept;
+        [[nodiscard]] bool load_bytes(std::uint16_t start_addr, const std::uint8_t* data, std::size_t size) noexcept;
 
     private:
         std::array<std::uint8_t, kMemorySize> bytes_{};
