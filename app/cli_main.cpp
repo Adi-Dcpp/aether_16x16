@@ -3,7 +3,7 @@
 #include <iostream>
 
 int main() {
-    aether::CpuState cpu{};
+    aether::cpu::CpuState cpu{};
     aether::memory::Memory mem{};
     const auto fault = mem.write8(0x8000, 0x42);
 
