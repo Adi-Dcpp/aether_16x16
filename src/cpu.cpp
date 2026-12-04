@@ -68,31 +68,32 @@ namespace aether::cpu
             std::uint16_t imm16,
             std::uint16_t &out_value) noexcept
         {
-            switch (mode) 
+            switch (mode)
             {
-                case AddrMode::RegOrImplicit:
-                    out_value = regs[reg_index(rs)];
-                    return true;
-                case AddrMode::Immediate16:
-                    out_value = imm16;
-                    return true;
-                default:
-                    return false; // Unsupported addressing mode for this operation
+            case AddrMode::RegOrImplicit:
+                out_value = regs[reg_index(rs)];
+                return true;
+            case AddrMode::Immediate16:
+                out_value = imm16;
+                return true;
+            default:
+                return false; // Unsupported addressing mode for this operation
             }
         }
 
         [[nodiscard]] constexpr std::uint64_t instruction_cycles(OpCode op, AddrMode mode) noexcept
         {
-            switch (op) {
-                case OpCode::NOP:
-                case OpCode::HALT:
-                    return 1u;
-                case OpCode::MOV:
-                case OpCode::ADD:
-                    return (mode == AddrMode::Immediate16) ? 2u : 1u;
+            switch (op)
+            {
+            case OpCode::NOP:
+            case OpCode::HALT:
+                return 1u;
+            case OpCode::MOV:
+            case OpCode::ADD:
+                return (mode == AddrMode::Immediate16) ? 2u : 1u;
 
-                default:
-                    return 1u; // Default cycle count for unimplemented instructions
+            default:
+                return 1u; // Default cycle count for unimplemented instructions
             }
         }
     } // namespace
@@ -145,7 +146,105 @@ namespace aether::cpu
                 .cpu_fault = CpuFault{},
             };
         }
-        // TODO: Implement the actual CPU step logic
+
+        const memory::ReadResult read_instruction = mem.read16(state_.pc);
+
+        if (!read_instruction.ok())
+        {
+            state_.fault = make_cpu_fault(CpuFaultCode::BusError, state_.pc, OpCode::NOP, read_instruction.fault);
+            return StepResult{
+                .state = state_,
+                .bus_fault = read_instruction.fault,
+                .cpu_fault = state_.fault,
+            };
+        }
+
+        state_.ir = read_instruction.value;
+
+        std::uint16_t next_pc = static_cast<std::uint16_t>(state_.pc + 2u);
+
+        const DecodedInstruction inst = decode_instruction(state_.ir);
+
+        std::uint16_t imm16 = 0;
+
+        if (inst.mode == AddrMode::Immediate16)
+        {
+            const memory::ReadResult read_imm16 = mem.read16(next_pc);
+            if (!read_imm16.ok())
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::BusError, next_pc, inst.op, read_imm16.fault);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = read_imm16.fault,
+                    .cpu_fault = state_.fault,
+                };
+            }
+            imm16 = read_imm16.value;
+            next_pc = static_cast<std::uint16_t>(next_pc + 2u);
+        }
+
+        switch (inst.op)
+        {
+        case OpCode::NOP:
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+
+        case OpCode::HALT:
+            state_.halted = true;
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+
+        case OpCode::MOV:
+        {
+            std::uint16_t value = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, value))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            state_.r[reg_index(inst.rd)] = value;
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::ADD:
+        {
+            std::uint16_t value = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, value))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t sum32 = static_cast<std::uint32_t>(lhs) + static_cast<std::uint32_t>(value);
+            const std::uint16_t result = static_cast<std::uint16_t>(sum32 & 0xFFFF);
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_add_flags(lhs, value, result, sum32, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        default:
+            state_.fault = make_cpu_fault(CpuFaultCode::IllegalOpcode, state_.pc, inst.op);
+            return StepResult{
+                .state = state_,
+                .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                .cpu_fault = state_.fault,
+            };
+        }
+
         return StepResult{
             .state = state_,
             .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
