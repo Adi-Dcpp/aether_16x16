@@ -61,6 +61,32 @@ namespace aether::cpu
             return flags;
         }
 
+        [[nodiscard]] constexpr std::uint8_t compute_sub_flags(
+            std::uint16_t lhs,
+            std::uint16_t rhs,
+            std::uint16_t result,
+            std::uint8_t prev_flags)
+        {
+            std::uint8_t flags = prev_flags & (FLAG_INTERRUPT);
+            if (result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            if ((result & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+            }
+            if (lhs < rhs)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_CARRY);
+            }
+            if (((lhs ^ rhs) & (lhs ^ result) & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_OVERFLOW);
+            }
+            return flags;
+        }
+
         [[nodiscard]] constexpr bool resolve_operand16(
             AddrMode mode,
             const std::array<std::uint16_t, 16> &regs,
@@ -96,6 +122,34 @@ namespace aether::cpu
                 return 1u; // Default cycle count for unimplemented instructions
             }
         }
+
+        [[nodiscard]] constexpr std::uint8_t compute_adc_flags(
+            std::uint16_t lhs,
+            std::uint16_t rhs,
+            std::uint16_t result,
+            std::uint32_t sum32,
+            std::uint8_t prev_flags)
+        {
+            std::uint8_t flags = static_cast<std::uint8_t>(prev_flags | FLAG_INTERRUPT);
+            if (result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            if (sum32 > 0xFFFFu)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_CARRY);
+            }
+            if ((result & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+            }
+            if (((~(lhs ^ rhs) & (lhs ^ result)) & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_OVERFLOW);
+            }
+            return flags;
+        }
+
     } // namespace
 
     Cpu::Cpu(memory::Memory &memory) noexcept
@@ -186,15 +240,19 @@ namespace aether::cpu
         switch (inst.op)
         {
         case OpCode::NOP:
+        {
             state_.pc = next_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
+        }
 
         case OpCode::HALT:
+        {
             state_.halted = true;
             state_.pc = next_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
+        }
 
         case OpCode::MOV:
         {
@@ -231,6 +289,57 @@ namespace aether::cpu
             const std::uint16_t result = static_cast<std::uint16_t>(sum32 & 0xFFFF);
             state_.r[reg_index(inst.rd)] = result;
             state_.flags = compute_add_flags(lhs, value, result, sum32, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::SUB:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t diff32 = static_cast<std::uint32_t>(lhs) - static_cast<std::uint32_t>(rhs);
+            const std::uint16_t result = static_cast<std::uint16_t>(diff32);
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_sub_flags(lhs, rhs, result, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::ADC:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = CpuFault{
+                    .code = CpuFaultCode::UnsupportedAddrMode,
+                    .pc = state_.pc,
+                    .opcode = inst.op,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                };
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault};
+            }
+
+            const std::uint32_t carry_in = ((state_.flags & FLAG_CARRY) != 0) ? 1u : 0u;
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t sum32 = static_cast<std::uint32_t>(lhs) + static_cast<std::uint32_t>(rhs) + carry_in;
+            const std::uint16_t result = static_cast<std::uint16_t>(sum32);
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_adc_flags(lhs, rhs, result, sum32, state_.flags);
             state_.pc = next_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
