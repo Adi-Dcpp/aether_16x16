@@ -150,6 +150,33 @@ namespace aether::cpu
             return flags;
         }
 
+        [[nodiscard]] constexpr std::uint8_t compute_sbb_flags(
+            std::uint16_t lhs,
+            std::uint16_t rhs,
+            std::uint16_t result,
+            std::uint16_t borrow,
+            std::uint8_t prev_flags)
+        {
+            std::uint8_t flags = static_cast<std::uint8_t>(prev_flags & FLAG_INTERRUPT);
+            if (result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            if (lhs < (rhs + borrow))
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_CARRY);
+            }
+            if (result & 0x8000u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+            }
+            if (((((lhs ^ rhs) & (lhs ^ result))) & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_OVERFLOW);
+            }
+            return flags;
+        }
+
     } // namespace
 
     Cpu::Cpu(memory::Memory &memory) noexcept
@@ -340,6 +367,31 @@ namespace aether::cpu
 
             state_.r[reg_index(inst.rd)] = result;
             state_.flags = compute_adc_flags(lhs, rhs, result, sum32, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::SBB:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            const std::uint32_t borrow_in = ((state_.flags & FLAG_CARRY) != 0u) ? 1u : 0u;
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t diff32 =
+                static_cast<std::uint32_t>(lhs) - (static_cast<std::uint32_t>(rhs) + borrow_in);
+            const std::uint16_t result = static_cast<std::uint16_t>(diff32);
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_sbb_flags(lhs, rhs, borrow_in, result, state_.flags);
             state_.pc = next_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
