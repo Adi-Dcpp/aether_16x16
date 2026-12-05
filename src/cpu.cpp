@@ -560,7 +560,8 @@ namespace aether::cpu
         case OpCode::AND:
         {
             std::uint16_t rhs = 0;
-            if(!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs)){
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{
                     .state = state_,
@@ -579,7 +580,8 @@ namespace aether::cpu
         case OpCode::OR:
         {
             std::uint16_t rhs = 0;
-            if(!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs)){
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{
                     .state = state_,
@@ -598,7 +600,8 @@ namespace aether::cpu
         case OpCode::XOR:
         {
             std::uint16_t rhs = 0;
-            if(!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs)){
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{
                     .state = state_,
@@ -617,7 +620,8 @@ namespace aether::cpu
         case OpCode::NOT:
         {
             std::uint16_t rhs = 0;
-            if(inst.mode != AddrMode::RegOrImplicit){
+            if (inst.mode != AddrMode::RegOrImplicit)
+            {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{
                     .state = state_,
@@ -628,6 +632,47 @@ namespace aether::cpu
             const std::uint16_t result = static_cast<std::uint16_t>(~state_.r[reg_index(inst.rd)]);
             state_.r[reg_index(inst.rd)] = result;
             state_.flags = compute_not_flags(result, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::CMP:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc,
+                                              inst.op);
+                return StepResult{
+                    .state = state_, 
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8), 
+                    .cpu_fault = state_.fault
+                };
+            }
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t diff32 = static_cast<std::uint16_t>(lhs) - static_cast<std::uint16_t>(rhs);
+            const std::uint16_t result = static_cast<std::uint16_t>(diff32);
+            state_.flags = compute_sub_flags(lhs, rhs, result, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::TEST:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_, 
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8), 
+                    .cpu_fault = state_.fault
+                };
+            }
+            const std::uint16_t result = static_cast<std::uint16_t>(state_.r[reg_index(inst.rd)] & rhs);
+            state_.flags = compute_logic_flags(result, state_.flags);
             state_.pc = next_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
