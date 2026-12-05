@@ -177,6 +177,24 @@ namespace aether::cpu
             return flags;
         }
 
+        [[nodiscard]] constexpr std::uint8_t compute_inc_flags(
+            std::uint16_t lhs,
+            std::uint16_t result,
+            std::uint8_t prev_flags) noexcept
+            {
+                std::uint8_t flags = static_cast<std::uint8_t>(prev_flags & FLAG_INTERRUPT);
+                if(result == 0u){
+                    flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+                }
+                if(result & 0x8000u){
+                    flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+                }
+                if(lhs == 0x7FFFu && result == 0x8000u){
+                    flags = static_cast<std::uint8_t>(flags | FLAG_OVERFLOW);
+                } 
+                return flags;
+            }
+
     } // namespace
 
     Cpu::Cpu(memory::Memory &memory) noexcept
@@ -392,6 +410,26 @@ namespace aether::cpu
 
             state_.r[reg_index(inst.rd)] = result;
             state_.flags = compute_sbb_flags(lhs, rhs, borrow_in, result, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::INC:
+        {
+            if(inst.mode != AddrMode::RegOrImplicit)
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,  
+                };
+            }
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint16_t result = lhs + 1;
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_inc_flags(lhs, result, state_.flags);
             state_.pc = next_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
