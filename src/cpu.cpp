@@ -111,24 +111,46 @@ namespace aether::cpu
         {
             switch (op)
             {
+            // Single-cycle register / implicit operations (2-byte base word)
             case OpCode::NOP:
             case OpCode::HALT:
+            case OpCode::EI:
+            case OpCode::DI:
             case OpCode::INC:
             case OpCode::DEC:
             case OpCode::NEG:
             case OpCode::NOT:
+            case OpCode::INCB:
+            case OpCode::DECB:
+            case OpCode::XCHG:
                 return 1u;
+
+            // 1 cycle for register/implicit, 2 cycles when fetching a 16-bit extension word
             case OpCode::MOV:
+            case OpCode::MOVB:
             case OpCode::ADD:
             case OpCode::ADC:
             case OpCode::SUB:
             case OpCode::SBB:
+            case OpCode::ADDB:
+            case OpCode::SUBB:
             case OpCode::AND:
             case OpCode::OR:
             case OpCode::XOR:
+            case OpCode::ANDB:
+            case OpCode::ORB:
+            case OpCode::XORB:
             case OpCode::CMP:
+            case OpCode::CMPB:
             case OpCode::TEST:
-                return (mode == AddrMode::Immediate16) ? 2u : 1u;
+            case OpCode::TESTB:
+            case OpCode::SHL:
+            case OpCode::SHR:
+            case OpCode::SAR:
+            case OpCode::ROL:
+            case OpCode::ROR:
+            case OpCode::RCL:
+            case OpCode::RCR:
             case OpCode::JMP:
             case OpCode::JZ:
             case OpCode::JNZ:
@@ -139,17 +161,35 @@ namespace aether::cpu
             case OpCode::JV:
             case OpCode::JNV:
                 return (mode == AddrMode::Immediate16) ? 2u : 1u;
+
+            // Multiply / Divide / Modulus
+            case OpCode::MUL:
+                return (mode == AddrMode::Immediate16) ? 3u : 2u;
+            case OpCode::DIV:
+            case OpCode::MOD:
+                return (mode == AddrMode::Immediate16) ? 4u : 3u;
+
+            // Stack & interrupt frame operations
             case OpCode::PUSH:
             case OpCode::POP:
                 return (mode == AddrMode::Immediate16) ? 3u : 2u;
             case OpCode::CALL:
+            case OpCode::SWI:
                 return (mode == AddrMode::Immediate16) ? 4u : 3u;
             case OpCode::RET:
-                return (mode == AddrMode::Immediate16) ? 1u : 3u;
+                return 3u;
+            case OpCode::IRET:
+                return 3u;
+
+            // Memory load / store (MemDirect fetches an extra 16-bit address word)
             case OpCode::LOAD:
-                return (mode == AddrMode::MemDirect) ? 2u : 3u;
+            case OpCode::LOADB:
+            case OpCode::STORE:
+            case OpCode::STOREB:
+                return (mode == AddrMode::MemDirect) ? 3u : 2u;
+
             default:
-                return 1u; // Default cycle count for unimplemented instructions
+                return 1u;
             }
         }
 
@@ -495,6 +535,76 @@ namespace aether::cpu
             }
             return flags; // FLAG_CARRY and FLAG_OVERFLOW cleared to 0
         }
+
+        [[nodiscard]] constexpr std::uint8_t compute_mul_flags(
+            std::uint16_t result,
+            std::uint32_t product32,
+            std::uint8_t prev_flags) noexcept
+        {
+            std::uint8_t flags = static_cast<std::uint8_t>(prev_flags & FLAG_INTERRUPT);
+            if (result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            if ((result & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+            }
+            if (product32 > 0xFFFFu)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_CARRY | FLAG_OVERFLOW);
+            }
+            return flags;
+        }
+
+        [[nodiscard]] constexpr std::uint8_t compute_div_flags(
+            std::uint16_t result,
+            std::uint16_t remainder,
+            std::uint8_t prev_flags) noexcept
+        {
+            std::uint8_t flags = static_cast<std::uint8_t>(prev_flags & FLAG_INTERRUPT);
+            if (result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            if ((result & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+            }
+            // Carry/Overflow stay clear on standard unsigned DIV unless your ISA defines otherwise;
+            // keep `remainder` used so there are no unused-parameter warnings.
+            if (remainder == 0u && result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            return flags;
+        }
+
+        [[nodiscard]] constexpr std::uint8_t compute_shift_flags(
+            std::uint16_t result,
+            bool carry_out,
+            bool overflow_out,
+            std::uint8_t prev_flags) noexcept
+        {
+            std::uint8_t flags = static_cast<std::uint8_t>(prev_flags & FLAG_INTERRUPT);
+            if (result == 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_ZERO);
+            }
+            if ((result & 0x8000u) != 0u)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_NEGATIVE);
+            }
+            if (carry_out)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_CARRY);
+            }
+            if (overflow_out)
+            {
+                flags = static_cast<std::uint8_t>(flags | FLAG_OVERFLOW);
+            }
+            return flags;
+        }
     } // namespace
 
     Cpu::Cpu(memory::Memory &memory) noexcept
@@ -566,19 +676,23 @@ namespace aether::cpu
 
         std::uint16_t imm16 = 0;
 
-        if (inst.mode == AddrMode::Immediate16)
+        if (inst.mode == AddrMode::Immediate16 || inst.mode == AddrMode::MemDirect)
         {
-            const memory::ReadResult read_imm16 = mem.read16(next_pc);
-            if (!read_imm16.ok())
+            const memory::ReadResult read_imm = mem.read16(next_pc);
+            if (!read_imm.ok())
             {
-                state_.fault = make_cpu_fault(CpuFaultCode::BusError, next_pc, inst.op, read_imm16.fault);
+                state_.fault = make_cpu_fault(
+                    CpuFaultCode::BusError,
+                    state_.pc,
+                    inst.op,
+                    read_imm.fault);
                 return StepResult{
                     .state = state_,
-                    .bus_fault = read_imm16.fault,
+                    .bus_fault = read_imm.fault,
                     .cpu_fault = state_.fault,
                 };
             }
-            imm16 = read_imm16.value;
+            imm16 = read_imm.value;
             next_pc = static_cast<std::uint16_t>(next_pc + 2u);
         }
 
@@ -1164,8 +1278,11 @@ namespace aether::cpu
                 };
             }
 
-            const std::uint16_t address = (inst.mode == AddrMode::MemIndirect) ? state_.r[reg_index(inst.rd)] : imm16;
-            const std::uint8_t byte_val = static_cast<std::uint8_t>(state_.r[reg_index(inst.rs)] & 0x00FFu); // Store only the lower byte
+            const std::uint16_t address = (inst.mode == AddrMode::MemIndirect)
+                                              ? state_.r[reg_index(inst.rd)]
+                                              : imm16;
+            const std::uint8_t byte_val = static_cast<std::uint8_t>(state_.r[reg_index(inst.rs)] & 0x00FFu);
+
             const memory::BusFault write_fault = mem.write8(address, byte_val);
             if (!write_fault.ok())
             {
@@ -1181,7 +1298,7 @@ namespace aether::cpu
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
         }
-
+        
         case OpCode::XCHG:
         {
             if (inst.mode != AddrMode::RegOrImplicit)
@@ -1442,6 +1559,468 @@ namespace aether::cpu
 
             state_.flags = compute_logic8_flags(result8, state_.flags);
             state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::MUL:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            std::uint32_t lhs = state_.r[reg_index(inst.rd)];
+            std::uint32_t product32 = lhs * rhs;
+            std::uint16_t result = static_cast<std::uint16_t>(product32 & 0xFFFFu);
+            state_.r[reg_index(inst.rd)] = static_cast<std::uint16_t>(result);
+            state_.flags = compute_mul_flags(result, product32, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::DIV:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            if (rhs == 0)
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::DivideByZero, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            std::uint16_t quotient = static_cast<std::uint16_t>(lhs / rhs);
+            std::uint16_t remainder = static_cast<std::uint16_t>(lhs % rhs);
+            state_.r[reg_index(inst.rd)] = quotient;
+            // Assuming the remainder is stored in a specific register or flag; adjust as needed
+            // For example: state_.r[reg_index(inst.remainder_reg)] = remainder;
+            state_.flags = compute_div_flags(quotient, remainder, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::MOD:
+        {
+            std::uint16_t rhs = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, rhs))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            if (rhs == 0u)
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::DivideByZero, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint16_t remainder = static_cast<std::uint16_t>(lhs % rhs);
+
+            state_.r[reg_index(inst.rd)] = remainder;
+            state_.flags = compute_logic_flags(remainder, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::SHL:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint8_t count = static_cast<std::uint8_t>(raw_count & 0x0Fu);
+            std::uint16_t result = lhs;
+            bool carry = (state_.flags & FLAG_CARRY) != 0u;
+            bool overflow = false;
+
+            if (count > 0u)
+            {
+                carry = ((lhs << (count - 1u)) & 0x8000u) != 0u;
+                result = static_cast<std::uint16_t>(lhs << count);
+                if (count == 1u)
+                {
+                    overflow = (((result >> 15) ^ (carry ? 1u : 0u)) != 0u);
+                }
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry, overflow, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::SHR:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint8_t count = static_cast<std::uint8_t>(raw_count & 0x0Fu);
+            std::uint16_t result = lhs;
+            bool carry = (state_.flags & FLAG_CARRY) != 0u;
+            bool overflow = false;
+
+            if (count > 0u)
+            {
+                carry = ((lhs >> (count - 1u)) & 0x0001u) != 0u;
+                result = static_cast<std::uint16_t>(lhs >> count);
+                if (count == 1u)
+                {
+                    overflow = (lhs & 0x8000u) != 0u;
+                }
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry, overflow, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::SAR:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint8_t count = static_cast<std::uint8_t>(raw_count & 0x0Fu);
+            std::uint16_t result = lhs;
+            bool carry = (state_.flags & FLAG_CARRY) != 0u;
+
+            if (count > 0u)
+            {
+                carry = ((lhs >> (count - 1u)) & 0x0001u) != 0u;
+                result = static_cast<std::uint16_t>(static_cast<std::int16_t>(lhs) >> count);
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry, false, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::ROL:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint8_t count = static_cast<std::uint8_t>(raw_count & 0x0Fu);
+            std::uint16_t result = lhs;
+            bool carry = (state_.flags & FLAG_CARRY) != 0u;
+            bool overflow = false;
+
+            if (count > 0u)
+            {
+                result = static_cast<std::uint16_t>(
+                    (lhs << count) | (lhs >> (16u - count)));
+                carry = (result & 0x0001u) != 0u;
+                if (count == 1u)
+                {
+                    overflow = (((result >> 15) ^ (carry ? 1u : 0u)) != 0u);
+                }
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry, overflow, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::ROR:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint8_t count = static_cast<std::uint8_t>(raw_count & 0x0Fu);
+            std::uint16_t result = lhs;
+            bool carry = (state_.flags & FLAG_CARRY) != 0u;
+            bool overflow = false;
+
+            if (count > 0u)
+            {
+                result = static_cast<std::uint16_t>(
+                    (lhs >> count) | (lhs << (16u - count)));
+                carry = (result & 0x8000u) != 0u;
+                if (count == 1u)
+                {
+                    overflow = (((result ^ (result << 1)) & 0x8000u) != 0u);
+                }
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry, overflow, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::RCL:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t carry_in = ((state_.flags & FLAG_CARRY) != 0u) ? 1u : 0u;
+            const std::uint8_t rot = static_cast<std::uint8_t>(raw_count % 17u);
+            std::uint16_t result = lhs;
+            bool carry_out = carry_in != 0u;
+            bool overflow = false;
+
+            if (rot > 0u)
+            {
+                const std::uint32_t wide17 = (carry_in << 16) | static_cast<std::uint32_t>(lhs);
+                const std::uint32_t rotated17 =
+                    ((wide17 << rot) | (wide17 >> (17u - rot))) & 0x1FFFFu;
+                result = static_cast<std::uint16_t>(rotated17 & 0xFFFFu);
+                carry_out = (rotated17 & 0x10000u) != 0u;
+                if (rot == 1u)
+                {
+                    overflow = (((result >> 15) ^ (carry_out ? 1u : 0u)) != 0u);
+                }
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry_out, overflow, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::RCR:
+        {
+            std::uint16_t raw_count = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, raw_count))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Word16),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
+            const std::uint32_t carry_in = ((state_.flags & FLAG_CARRY) != 0u) ? 1u : 0u;
+            const std::uint8_t rot = static_cast<std::uint8_t>(raw_count % 17u);
+            std::uint16_t result = lhs;
+            bool carry_out = carry_in != 0u;
+            bool overflow = false;
+
+            if (rot > 0u)
+            {
+                const std::uint32_t wide17 = (carry_in << 16) | static_cast<std::uint32_t>(lhs);
+                const std::uint32_t rotated17 =
+                    ((wide17 >> rot) | (wide17 << (17u - rot))) & 0x1FFFFu;
+                result = static_cast<std::uint16_t>(rotated17 & 0xFFFFu);
+                carry_out = (rotated17 & 0x10000u) != 0u;
+                if (rot == 1u)
+                {
+                    overflow = (((result ^ (result << 1)) & 0x8000u) != 0u);
+                }
+            }
+
+            state_.r[reg_index(inst.rd)] = result;
+            state_.flags = compute_shift_flags(result, carry_out, overflow, state_.flags);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::EI:
+        {
+            if (inst.mode != AddrMode::RegOrImplicit)
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            state_.flags = static_cast<std::uint8_t>(state_.flags | FLAG_INTERRUPT);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::DI:
+        {
+            if (inst.mode != AddrMode::RegOrImplicit)
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+            state_.flags = static_cast<std::uint8_t>(state_.flags & ~FLAG_INTERRUPT);
+            state_.pc = next_pc;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::SWI:
+        {
+            std::uint16_t vector = 0;
+            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, vector))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            memory::BusFault bus_fault{};
+            if (!push16(mem, state_.sp, next_pc, bus_fault))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::BusError, state_.pc, inst.op, bus_fault);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = bus_fault,
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            const std::uint16_t saved_flags = static_cast<std::uint16_t>(state_.flags);
+            if (!push16(mem, state_.sp, saved_flags, bus_fault))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::BusError, state_.pc, inst.op, bus_fault);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = bus_fault,
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            state_.flags = static_cast<std::uint8_t>(state_.flags & ~FLAG_INTERRUPT);
+            state_.pc = vector;
+            state_.cycles += instruction_cycles(inst.op, inst.mode);
+            break;
+        }
+
+        case OpCode::IRET:
+        {
+            if (inst.mode != AddrMode::RegOrImplicit)
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            std::uint16_t restored_flags = 0;
+            std::uint16_t return_pc = 0;
+            memory::BusFault bus_fault{};
+
+            if (!pop16(mem, state_.sp, restored_flags, bus_fault))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::BusError, state_.pc, inst.op, bus_fault);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = bus_fault,
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            if (!pop16(mem, state_.sp, return_pc, bus_fault))
+            {
+                state_.fault = make_cpu_fault(CpuFaultCode::BusError, state_.pc, inst.op, bus_fault);
+                return StepResult{
+                    .state = state_,
+                    .bus_fault = bus_fault,
+                    .cpu_fault = state_.fault,
+                };
+            }
+
+            state_.flags = static_cast<std::uint8_t>(restored_flags & 0xFFu);
+            state_.pc = return_pc;
             state_.cycles += instruction_cycles(inst.op, inst.mode);
             break;
         }
