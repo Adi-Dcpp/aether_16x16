@@ -391,7 +391,7 @@ namespace aether::cpu
             }
         }
 
-        [[nodiscard]] constexpr bool push16(
+        [[nodiscard]] bool push16(
             memory::Memory &mem,
             std::uint16_t &sp,
             std::uint16_t value,
@@ -408,7 +408,7 @@ namespace aether::cpu
             return true;
         }
 
-        [[nodiscard]] constexpr bool pop16(
+        [[nodiscard]] bool pop16(
             memory::Memory &mem,
             std::uint16_t &sp,
             std::uint16_t &out_value,

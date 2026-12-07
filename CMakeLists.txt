@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_library(aether_core
     src/cpu.cpp
     src/memory.cpp
+    src/aex_loader.cpp
 )
 target_include_directories(aether_core PUBLIC include)
 target_compile_options(aether_core PRIVATE -Wall -Wextra -Wpedantic)
