@@ -49,7 +49,7 @@
                 {
                     std::size_t idx = 0;
                     const std::int64_t val = std::stoll(tok, &idx, 0);
-                    if (idx != tok.size() || val > 0xFFFF)
+                    if (idx != tok.size() || val < 0 || val > 0xFFFF)
                     {
                         return false;
                     }
@@ -231,9 +231,12 @@
                 cpu.state().pc = entry;
 
                 aether::cpu::StepResult last{};
-                while (true)
+                constexpr std::uint64_t kMaxExecutionSteps = 10'000'000u;
+                std::uint64_t steps = 0;
+                while (steps < kMaxExecutionSteps)
                 {
                     last = cpu.step();
+                    ++steps;
                     if (!last.ok())
                     {
                         report_fault(last);
@@ -244,6 +247,13 @@
                     {
                         break;
                     }
+                }
+                if (!cpu.state().halted)
+                {
+                    std::cerr << "Execution limit reached (" << kMaxExecutionSteps
+                              << " steps) | possible infinite loop\n";
+                    print_registers(cpu.state());
+                    return 1;
                 }
 
                 std::cout << "Halted cleanly\n";
@@ -392,7 +402,9 @@
                     else if (cmd == "c" || cmd == "run")
                     {
                         bool first_step = true;
-                        while (true)
+                        constexpr std::uint64_t kMaxExecutionSteps = 10'000'000u;
+                        std::uint64_t steps = 0;
+                        while (steps < kMaxExecutionSteps)
                         {
                             const std::uint16_t pc_now = cpu.state().pc;
                             if (!first_step && breakpoints.find(pc_now) != breakpoints.end())
@@ -407,6 +419,7 @@
                             first_step = false;
 
                             const aether::cpu::StepResult res = cpu.step();
+                            ++steps;
                             if (!res.ok())
                             {
                                 report_fault(res);
@@ -419,6 +432,13 @@
                                 print_registers(res.state);
                                 break;
                             }
+                        }
+                        if (steps == kMaxExecutionSteps && !cpu.state().halted &&
+                            cpu.state().fault.code == aether::cpu::CpuFaultCode::None)
+                        {
+                            std::cout << "Execution limit reached (" << kMaxExecutionSteps
+                                      << " steps) | possible infinite loop\n";
+                            print_registers(cpu.state());
                         }
                     }
                     else

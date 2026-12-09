@@ -850,7 +850,6 @@ namespace aether::asmbl
                     add_diag(result.diagnostics, file_name, stmt.operands[0].line, stmt.operands[0].column, "Unexpected operand for instruction '" + stmt.mnemonic + "'");
                     continue;
                 }
-                continue;
             }
 
             // JUMP / CALL / SWI (1 operand : register or immediate or memory)
