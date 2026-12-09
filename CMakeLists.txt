@@ -9,6 +9,7 @@ add_library(aether_core
     src/cpu.cpp
     src/memory.cpp
     src/aex_loader.cpp
+    src/assembler.cpp
 )
 target_include_directories(aether_core PUBLIC include)
 target_compile_options(aether_core PRIVATE -Wall -Wextra -Wpedantic)
