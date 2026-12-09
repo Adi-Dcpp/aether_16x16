@@ -349,14 +349,14 @@ namespace aether::cpu
         [[nodiscard]] constexpr bool resolve_branch_target(
             AddrMode mode,
             const std::array<std::uint16_t, 16> &regs,
-            Reg rs,
+            Reg rd,
             std::uint16_t imm16,
             std::uint16_t &out_target) noexcept
         {
             switch (mode)
             {
             case AddrMode::RegOrImplicit:
-                out_target = regs[reg_index(rs)];
+                out_target = regs[reg_index(rd)];
                 return true;
             case AddrMode::Immediate16:
                 out_target = imm16;
@@ -1011,7 +1011,7 @@ namespace aether::cpu
         case OpCode::JMP:
         {
             std::uint16_t target = 0;
-            if (!resolve_branch_target(inst.mode, state_.r, inst.rs, imm16, target))
+            if (!resolve_branch_target(inst.mode, state_.r, inst.rd, imm16, target))
             {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{
@@ -1035,7 +1035,7 @@ namespace aether::cpu
         case OpCode::JNV:
         {
             std::uint16_t target = 0;
-            if (!resolve_branch_target(inst.mode, state_.r, inst.rs, imm16, target))
+            if (!resolve_branch_target(inst.mode, state_.r, inst.rd, imm16, target))
             {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{
@@ -1107,7 +1107,7 @@ namespace aether::cpu
         case OpCode::CALL:
         {
             std::uint16_t target = 0;
-            if (!resolve_branch_target(inst.mode, state_.r, inst.rs, imm16, target))
+            if (!resolve_branch_target(inst.mode, state_.r, inst.rd, imm16, target))
             {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{

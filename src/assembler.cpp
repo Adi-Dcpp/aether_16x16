@@ -1096,17 +1096,21 @@ namespace aether::asmbl
         return result;
     }
 
-    AssembleResult assemble_file(const std::string &path, const AssembleOptions &options)
+    AssembleResult assemble_file(
+        std::string_view file_path,
+        const AssembleOptions &options)
     {
-        std::ifstream in(path);
+        const std::string path_str(file_path);
+        std::ifstream in(path_str);
         if (!in.is_open())
         {
-            AssembleResult result{};
-            add_diag(result.diagnostics, path, 0, 0, "Failed to open file '" + path + "'");
-            return result;
+            AssembleResult res{};
+            add_diag(res.diagnostics, path_str, 1, 1, "Failed to open assembly file '" + path_str + "'");
+            return res;
         }
+
         std::ostringstream ss;
         ss << in.rdbuf();
-        return assemble_source(ss.str(), path, options);
+        return assemble_source(ss.str(), path_str, options);
     }
 } // namespace aether::asmbl
