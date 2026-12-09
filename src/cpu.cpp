@@ -652,7 +652,7 @@ namespace aether::cpu
             return StepResult{
                 .state = state_,
                 .bus_fault = make_no_bus_fault(state_.pc, memory::AccessType::Read, memory::AccessWidth::Byte8),
-                .cpu_fault = CpuFault{},
+                .cpu_fault = state_.fault,
             };
         }
 
@@ -1357,7 +1357,9 @@ namespace aether::cpu
                 };
             }
             const std::uint16_t lhs = state_.r[reg_index(inst.rd)];
-            const std::uint16_t sum16 = static_cast<std::uint16_t>(lhs) + static_cast<std::uint16_t>(rhs);
+            const std::uint16_t sum16 =
+                static_cast<std::uint16_t>(lhs & 0x00FFu) +
+                static_cast<std::uint16_t>(rhs & 0x00FFu);
             const std::uint8_t result = static_cast<std::uint8_t>(sum16 & 0x00FFu);
             state_.r[reg_index(inst.rd)] = static_cast<std::uint16_t>((lhs & 0xFF00u) | result);
             state_.flags = compute_add8_flags(static_cast<std::uint8_t>(lhs & 0x00FFu), static_cast<std::uint8_t>(rhs & 0x00FFu), result, sum16, state_.flags);
@@ -1945,7 +1947,7 @@ namespace aether::cpu
         case OpCode::SWI:
         {
             std::uint16_t vector = 0;
-            if (!resolve_operand16(inst.mode, state_.r, inst.rs, imm16, vector))
+            if (!resolve_branch_target(inst.mode, state_.r, inst.rd, imm16, vector))
             {
                 state_.fault = make_cpu_fault(CpuFaultCode::UnsupportedAddrMode, state_.pc, inst.op);
                 return StepResult{

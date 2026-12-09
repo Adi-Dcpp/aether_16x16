@@ -112,7 +112,7 @@ namespace aether::aex
         {
             return make_build_error(AexErrorCode::SizeMismatch);
         }
-        constexpr std::size_t kLoadLimit = memory::kFlashSize; // or memory::kMemorySize if loading into RAM/full space
+        constexpr std::size_t kLoadLimit = memory::kMemorySize;
         const std::size_t addr = static_cast<std::size_t>(load_address);
 
         if (addr >= kLoadLimit || code_size > kLoadLimit - addr)

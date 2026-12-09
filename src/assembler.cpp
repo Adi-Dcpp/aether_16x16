@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cctype>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -279,9 +280,21 @@ namespace aether::asmbl
                     add_diag(diags, file, line, col, "Invalid digit in literal '" + std::string(raw) + "'");
                     return false;
                 }
-                mag = mag * static_cast<std::uint64_t>(base) + static_cast<std::uint64_t>(digit);
+                const std::uint64_t base64 = static_cast<std::uint64_t>(base);
+                const std::uint64_t digit64 = static_cast<std::uint64_t>(digit);
+                if (mag > (std::numeric_limits<std::uint64_t>::max() - digit64) / base64)
+                {
+                    add_diag(diags, file, line, col, "Numeric literal overflow '" + std::string(raw) + "'");
+                    return false;
+                }
+                mag = mag * base64 + digit64;
             }
 
+            if (mag > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+            {
+                add_diag(diags, file, line, col, "Numeric literal out of signed 64-bit range '" + std::string(raw) + "'");
+                return false;
+            }
             out_val = neg ? -static_cast<std::int64_t>(mag) : static_cast<std::int64_t>(mag);
             return true;
         }
@@ -527,6 +540,14 @@ namespace aether::asmbl
         std::vector<Token> tokens = lex_source(source, file_name, result.diagnostics);
         std::unordered_map<std::string, std::int64_t> symbols{};
         std::vector<InstructionStmt> instructions{};
+        struct PendingEqu
+        {
+            std::string name;
+            std::string reference;
+            std::size_t line;
+            std::size_t column;
+        };
+        std::vector<PendingEqu> pending_equ{};
 
         std::size_t idx = 0;
 
@@ -673,7 +694,12 @@ namespace aether::asmbl
                     const auto it = symbols.find(ref);
                     if (it == symbols.end())
                     {
-                        add_diag(result.diagnostics, file_name, val_tok.line, val_tok.column, "Unknown constant '" + ref + "'");
+                        pending_equ.push_back(PendingEqu{
+                            .name = sym_name,
+                            .reference = ref,
+                            .line = val_tok.line,
+                            .column = val_tok.column,
+                        });
                         continue;
                     }
                     val = it->second;
@@ -717,7 +743,12 @@ namespace aether::asmbl
                     const auto it = symbols.find(ref);
                     if (it == symbols.end())
                     {
-                        add_diag(result.diagnostics, file_name, val_tok.line, val_tok.column, "Unknown symbol '" + ref + "' in .equ");
+                        pending_equ.push_back(PendingEqu{
+                            .name = sym_name,
+                            .reference = ref,
+                            .line = val_tok.line,
+                            .column = val_tok.column,
+                        });
                         continue;
                     }
                     val = it->second;
@@ -820,6 +851,34 @@ namespace aether::asmbl
             current_offset += stmt.byte_size;
             instructions.push_back(std::move(stmt));
         }
+
+        bool resolved_pending = true;
+        while (resolved_pending)
+        {
+            resolved_pending = false;
+            for (auto it = pending_equ.begin(); it != pending_equ.end();)
+            {
+                const auto reference = symbols.find(it->reference);
+                if (reference == symbols.end())
+                {
+                    ++it;
+                    continue;
+                }
+                symbols[it->name] = reference->second;
+                it = pending_equ.erase(it);
+                resolved_pending = true;
+            }
+        }
+        for (const PendingEqu &pending : pending_equ)
+        {
+            add_diag(
+                result.diagnostics,
+                file_name,
+                pending.line,
+                pending.column,
+                "Undefined symbol '" + pending.reference + "' in constant");
+        }
+
         if (!result.diagnostics.empty())
         {
             return result;
