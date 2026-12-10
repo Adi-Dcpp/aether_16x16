@@ -1,2 +1,290 @@
-# aether_16x16
-A custom 16-bit CPU architecture and emulator built from scratch in C++. Featuring a custom instruction set, assembler, memory subsystem, debugger, virtual peripherals, and an interactive development environment.
+# AETHER-16
+
+A custom 16-bit CPU emulator and assembler written in C++20.
+
+AETHER-16 includes a two-pass assembler, 16 general-purpose registers, little-endian memory, an instruction-level CPU emulator, `.aex` executable files, and an interactive debugger.
+
+## Features
+
+- 16-bit register architecture with `R0` through `R15`
+- 64 KiB address space
+- Flash, RAM, and MMIO memory regions
+- Little-endian 8-bit and 16-bit memory access
+- Two-pass assembly
+- Labels and forward-resolved constants
+- Decimal, hexadecimal, binary, character, and signed literals
+- `.aex` executable format
+- Normal and interactive debugger execution
+- Breakpoints, register display, memory dump, single-step, and instruction inspection
+- Execution limit for infinite-loop protection
+
+## Documentation
+
+- [Assembly Language Guide](docs/assembly-language.md)
+- [Architecture, Memory, and ISA Reference](docs/architecture-and-isa.md)
+- [AEX Executable Format](docs/aex-format.md)
+
+## Requirements
+
+### Linux
+
+- C++20 compiler such as GCC or Clang
+- CMake 3.16 or newer
+- Ninja or Make
+
+Ubuntu/Debian:
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake ninja-build
+```
+
+### Windows
+
+Install Visual Studio 2022 with C++ build tools and CMake.
+
+### macOS
+
+```bash
+xcode-select --install
+brew install cmake ninja
+```
+
+## Build
+
+From the repository root:
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+Without Ninja:
+
+```bash
+cmake -S . -B build
+cmake --build build
+```
+
+The build produces:
+
+```text
+build/aether_cli
+```
+
+On Windows the executable is normally `build/aether_cli.exe` or under the selected configuration directory.
+
+## Run an Example
+
+Fibonacci:
+
+```bash
+./build/aether_cli examples/fib.asm
+```
+
+Bubble Sort:
+
+```bash
+./build/aether_cli examples/bubble_sort.asm
+```
+
+A normal run prints the halted or faulted CPU state.
+
+## Write, Assemble, and Run a Program
+
+Create `hello.asm`:
+
+```asm
+.equ LIMIT, 3
+
+    MOV R0, 0
+    MOV R1, LIMIT
+
+loop:
+    ADD R0, R1
+    DEC R1
+    JNZ loop
+    HALT
+```
+
+Run it:
+
+```bash
+./build/aether_cli hello.asm
+```
+
+The assembler writes `hello.aex`. It can then be loaded directly:
+
+```bash
+./build/aether_cli hello.aex
+```
+
+## Interactive Debugger
+
+```bash
+./build/aether_cli --debug examples/bubble_sort.asm
+```
+
+| Command | Description |
+|---|---|
+| `step [n]`, `s [n]` | Execute `n` instructions; default 1 |
+| `run`, `c` | Run until HALT, fault, breakpoint, or execution limit |
+| `regs`, `r` | Print PC, SP, flags, cycles, halt state, and registers |
+| `next`, `n` | Inspect the instruction at PC |
+| `mem <addr> [len]` | Dump memory; default length is 16 |
+| `break <addr>`, `b <addr>` | Toggle a breakpoint |
+| `reset` | Reset the CPU and restart at the entry point |
+| `help`, `h` | Show debugger help |
+| `quit`, `q` | Exit the debugger |
+
+Examples:
+
+```text
+break 0x005A
+mem 0x8000 10
+step 20
+run
+```
+
+## CLI Reference
+
+```text
+Usage: aether_cli [--debug|-d] <program.asm|program.txt|program.aex>
+```
+
+```bash
+./build/aether_cli program.asm
+./build/aether_cli program.txt
+./build/aether_cli program.aex
+./build/aether_cli --debug program.asm
+./build/aether_cli -d program.aex
+./build/aether_cli --help
+```
+
+- `.aex` files are loaded directly.
+- Source files are assembled and written beside the source as a `.aex` file.
+- The source extension is replaced. For example, `program.txt` becomes `program.aex`.
+- Normal execution stops on HALT or fault.
+- Normal and debugger `run` execution stop after 10 million instructions.
+
+## Example: Fibonacci
+
+[examples/fib.asm](examples/fib.asm):
+
+```asm
+.equ COUNT, 6
+
+MOV R0, 0
+MOV R1, 1
+MOV R2, COUNT
+
+loop:
+    MOV R3, R0
+    ADD R3, R1
+    MOV R0, R1
+    MOV R1, R3
+    DEC R2
+    JNZ loop
+    HALT
+```
+
+## Example: Bubble Sort
+
+[examples/bubble_sort.asm](examples/bubble_sort.asm) sorts:
+
+```text
+34, 7, 89, 12, 5
+```
+
+The result in RAM starting at `0x8000` is:
+
+```text
+5, 7, 12, 34, 89
+```
+
+Inspect it with:
+
+```text
+run
+mem 0x8000 10
+```
+
+## Project Structure
+
+```text
+.
+├── app/                 CLI and debugger
+├── docs/                Detailed project documentation
+├── examples/            Assembly examples and generated AEX files
+├── include/aether/      Public headers
+├── src/                 Core implementation
+├── CMakeLists.txt
+└── README.md
+```
+
+## C++ Library API
+
+The core can also be used directly:
+
+```cpp
+#include "aether/assembler.hpp"
+#include "aether/cpu.hpp"
+#include "aether/memory.hpp"
+#include "aether/aex.hpp"
+
+int main()
+{
+    aether::memory::Memory memory;
+    const auto result =
+        aether::asmbl::assemble_source("MOV R0, 42\nHALT\n");
+
+    if (!result.ok())
+        return 1;
+
+    const std::size_t payload_offset = aether::aex::kHeaderSize;
+    memory.load_bytes(
+        result.aex_image.header.load_address,
+        result.aex_image.bytes.data() + payload_offset,
+        result.aex_image.bytes.size() - payload_offset);
+
+    aether::cpu::Cpu cpu(memory);
+    cpu.state().pc = result.aex_image.header.entry_point;
+
+    while (!cpu.state().halted)
+    {
+        const auto step = cpu.step();
+        if (!step.ok())
+            return 1;
+    }
+}
+```
+
+## Troubleshooting
+
+### Assembly diagnostics
+
+```text
+filename.asm:line:column: error: message
+```
+
+Fix the reported source location and assemble again.
+
+### Execution limit reached
+
+The program probably contains an infinite loop or an incorrect branch target:
+
+```bash
+./build/aether_cli --debug program.asm
+```
+
+### Bus fault
+
+Possible causes include:
+
+- Writing to Flash
+- Reading or writing across a memory-region boundary
+- A 16-bit read at `0xFFFF`
+- An invalid indirect address
+- Stack misuse
+
+Use `regs`, `next`, `mem`, `break`, and `step`.
