@@ -31,6 +31,7 @@ AETHER-16 includes a two-pass assembler, 16 general-purpose registers, little-en
 - C++20 compiler such as GCC or Clang
 - CMake 3.16 or newer
 - Ninja or Make
+- Qt 6.2 or newer with the Quick, Quick Controls 2, and Widgets modules (for the GUI)
 
 Ubuntu/Debian:
 
@@ -59,6 +60,14 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ```
 
+The default build creates both `aether_cli` and `aether_playground`. To build
+only the CLI without Qt installed:
+
+```bash
+cmake -S . -B build -DAETHER_BUILD_QML=OFF
+cmake --build build
+```
+
 Without Ninja:
 
 ```bash
@@ -70,6 +79,7 @@ The build produces:
 
 ```text
 build/aether_cli
+build/aether_playground
 ```
 
 On Windows the executable is normally `build/aether_cli.exe` or under the selected configuration directory.
@@ -145,6 +155,23 @@ mem 0x8000 10
 step 20
 run
 ```
+
+## QML Playground
+
+Launch the GUI after building:
+
+```bash
+./build/aether_playground
+```
+
+Choose a preset or edit assembly, then use **Open .asm**, **Save**, or **Save
+As** to manage source files. **Assemble & Load** saves the matching `.aex` in
+the same folder as the `.asm` file before loading it. Use **Step** or **Run**
+to execute and inspect CPU registers and memory. Shortcuts: `Ctrl+N` creates a
+source file, `Ctrl+O` opens one, `Ctrl+S` saves, `Ctrl+Shift+S` saves as,
+`Ctrl+Enter` assembles, `F10` steps, and `F5` runs. The editor asks before
+discarding unsaved changes. File pickers use Qt's non-native Widgets dialogs to
+avoid platform-specific native-dialog crashes.
 
 ## CLI Reference
 

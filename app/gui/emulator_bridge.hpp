@@ -2,94 +2,79 @@
 
 #include "aether/assembler.hpp"
 #include "aether/cpu.hpp"
-#include "aether/isa.hpp"
 #include "aether/memory.hpp"
 
 #include <QObject>
+#include <QByteArray>
 #include <QString>
 #include <QUrl>
 #include <QVariantList>
-#include <QVariantMap>
-
-#include <array>
-#include <cstddef>
 #include <cstdint>
-#include <optional>
-#include <unordered_set>
-#include <vector>
 
-class EmulatorBridge : public QObject
+class EmulatorBridge final : public QObject
 {
     Q_OBJECT
 
-    Q_PROPERTY(quint16 pc READ pc NOTIFY stateChanged)
-    Q_PROPERTY(quint16 sp READ sp NOTIFY stateChanged)
-    Q_PROPERTY(quint8 flags READ flags NOTIFY stateChanged)
-    Q_PROPERTY(quint16 ir READ ir NOTIFY stateChanged)
-    Q_PROPERTY(quint64 cycles READ cycles NOTIFY stateChanged)
+    Q_PROPERTY(QString pcHex READ pcHex NOTIFY stateChanged)
+    Q_PROPERTY(QString spHex READ spHex NOTIFY stateChanged)
+    Q_PROPERTY(QString flagsSummary READ flagsSummary NOTIFY stateChanged)
+    Q_PROPERTY(qulonglong cycles READ cycles NOTIFY stateChanged)
     Q_PROPERTY(bool halted READ halted NOTIFY stateChanged)
-    Q_PROPERTY(bool faulted READ faulted NOTIFY stateChanged)
-    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
-    Q_PROPERTY(QString lastError READ lastError NOTIFY errorOccurred)
+    Q_PROPERTY(bool hasFault READ hasFault NOTIFY stateChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
+    Q_PROPERTY(QString assemblyFilePath READ assemblyFilePath NOTIFY stateChanged)
+    Q_PROPERTY(QString assemblySource READ assemblySource NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList diagnostics READ diagnostics NOTIFY stateChanged)
     Q_PROPERTY(QVariantList registers READ registers NOTIFY stateChanged)
-    Q_PROPERTY(QVariantList breakpoints READ breakpoints NOTIFY breakpointsChanged)
 
 public:
     explicit EmulatorBridge(QObject *parent = nullptr);
-    ~EmulatoBridge() override = default;
+    ~EmulatorBridge() override = default;
 
-    // State getters for Q_PROPERTY bindings
-    [[nodiscard]] quint16 pc() const noexcept;
-    [[nodiscard]] quint16 sp() const noexcept;
-    [[nodiscard]] quint8 flags() const noexcept;
-    [[nodiscard]] quint16 ir() const noexcept;
-    [[nodiscard]] quint64 cycles() const noexcept;
-    [[nodiscard]] bool halted() const noexcept;
-    [[nodiscard]] bool faulted() const noexcept;
-    [[nodiscard]] bool running() const noexcept;
-    [[nodiscard]] QString lastError() const;
+    [[nodiscard]] QString pcHex() const;
+    [[nodiscard]] QString spHex() const;
+    [[nodiscard]] QString flagsSummary() const;
+    [[nodiscard]] qulonglong cycles() const;
+    [[nodiscard]] bool halted() const;
+    [[nodiscard]] bool hasFault() const;
+    [[nodiscard]] QString statusText() const;
+    [[nodiscard]] QString assemblyFilePath() const;
+    [[nodiscard]] QString assemblySource() const;
+    [[nodiscard]] QVariantList diagnostics() const;
     [[nodiscard]] QVariantList registers() const;
-    [[nodiscard]] QVariantList breakpoints() const;
 
-    // Program loading & execution controls
-    Q_INVOKABLE bool loadAssemblySource(const QString &source,
-                                        const QString &fileName = QStringLiteral("<gui>"),
-                                        quint16 loadAddress = aether::memory::kFlashStart,
-                                        quint16 entryPoint = aether::memory::kFlashStart);
-    Q_INVOKABLE bool loadFile(const QUrl &fileUrlOrPath);
-    Q_INVOKABLE void reset();
+    Q_INVOKABLE bool assembleAndLoad(const QString &source);
+    Q_INVOKABLE bool openAssemblyFile(const QUrl &fileUrl);
+    Q_INVOKABLE bool saveAssemblyFile(const QString &source);
+    Q_INVOKABLE bool saveAssemblyFileAs(const QUrl &fileUrl, const QString &source);
+    Q_INVOKABLE bool openAssemblyFileDialog();
+    Q_INVOKABLE bool saveAssemblyFileDialog(const QString &source);
+    Q_INVOKABLE void newAssemblySource(const QString &source);
+    Q_INVOKABLE bool loadAexFile(const QUrl &fileUrl);
+    Q_INVOKABLE bool openAexFileDialog();
     Q_INVOKABLE bool stepInstruction();
-    Q_INVOKABLE void run();
-    Q_INVOKABLE void pause();
-    Q_INVOKABLE void runSteps(int maxSteps);
-
-    // Inspection & breakpoint helpers
-    Q_INVOKABLE QVariantList readMemory(quint16 startAddress, int byteCount) const;
-    Q_INVOKABLE bool writeMemoryByte(quint16 address, quint8 value);
-    Q_INVOKABLE void addBreakpoint(quint16 address);
-    Q_INVOKABLE void removeBreakpoint(quint16 address);
-    Q_INVOKABLE void clearBreakpoints();
-    Q_INVOKABLE QVariantList disassemble(quint16 startAddress, int instructionCount) const;
+    Q_INVOKABLE bool runProgram(int maxSteps);
+    Q_INVOKABLE void resetCpu();
+    Q_INVOKABLE void resetAll();
+    Q_INVOKABLE QString readMemoryHex(int startAddress, int length) const;
+    Q_INVOKABLE bool writeRamByte(int address, int value);
 
 signals:
     void stateChanged();
-    void runningChanged(bool running);
-    void breakpointsChanged();
-    void programLoaded(const QString &sourceLabel, quint16 entryPoint, int codeBytes);
-    void errorOccurred(const QString &message);
-    void breakpointHit(quint16 address);
 
 private:
-    void recordError(const QString &message);
-    void setRunning(bool value);
-    void syncFaultState(const aether::cpu::StepResult &stepRes);
-    [[nodiscard]] bool hasBreakpoint(quint16 address) const noexcept;
+    void refreshState();
+    [[nodiscard]] bool writeFileAtomically(const QString &path,
+                                           const QByteArray &contents,
+                                           QString &error) const;
+    [[nodiscard]] QString executablePathForAssembly() const;
 
     aether::memory::Memory memory_{};
     aether::cpu::Cpu cpu_{memory_};
-    std::vector<std::uint8_t> loadedCode_{};
-    std::unordered_set<std::uint16_t> breakpoints_{};
-    bool running_ = false;
-    bool faulted_ = false;
-    QString lastError_{};
+    QVariantList diagnostics_{};
+    QString statusText_{};
+    QString assemblyFilePath_{};
+    QString assemblySource_{};
+    std::uint16_t entryPoint_ = aether::memory::kFlashStart;
+    bool programLoaded_ = false;
 };
