@@ -1,5 +1,7 @@
 # AETHER-16 Architecture and ISA Reference
 
+See also: [Assembly Language Guide](assembly-language.md) · [AEX Format](aex-format.md) · [README](../README.md)
+
 ## Architectural Summary
 
 AETHER-16 is a 16-bit, little-endian CPU emulator.
@@ -18,7 +20,7 @@ AETHER-16 is a 16-bit, little-endian CPU emulator.
 | State | Size | Reset value |
 |---|---:|---:|
 | `R0`-`R15` | 16-bit each | `0x0000` |
-| PC | 16-bit | Entry point, normally `0x0000` |
+| PC | 16-bit | `0x0000` after CPU reset |
 | SP | 16-bit | `0xEFFF` |
 | IR | 16-bit | `0x0000` |
 | FLAGS | 8-bit | `0x00` |
@@ -26,7 +28,7 @@ AETHER-16 is a 16-bit, little-endian CPU emulator.
 | halted | boolean | false |
 | fault | fault structure | none |
 
-The debugger reset operation resets CPU state and sets PC to the executable entry point.
+CPU reset sets PC to `0x0000`. The CLI and GUI set PC to the executable entry point when starting or resetting a loaded program.
 
 ## Registers
 
@@ -61,6 +63,8 @@ Other flag bits are cleared.
 | INTERRUPT | Interrupt-enable state |
 
 Arithmetic and logic instructions update flags. `MOV`, `LOAD`, `STORE`, and branch instructions do not generally update arithmetic flags.
+
+`EI` and `DI` set and clear the interrupt-enable flag. The emulator does not currently implement external interrupt delivery; `SWI` and `IRET` are explicit instructions.
 
 ## Memory Map
 
@@ -170,7 +174,7 @@ Execution stops:
 - After `HALT`
 - On a CPU fault
 - On a bus fault
-- After the normal/debugger execution limit
+- After the CLI execution limit (10 million instructions) or the GUI Run limit (100,000 instructions per action)
 
 ## Stack Behavior
 
@@ -294,7 +298,9 @@ For `CMP rd, rs`:
 - CARRY is set when `rd < rs` for unsigned comparison.
 - NEGATIVE reflects the subtraction result.
 
-In the Bubble Sort example, `CMP R5, R4` followed by `JC` swaps when `R5 < R4`, meaning the original `R4 > R5`.
+For an ascending comparison of adjacent values (`R4` is the left value and
+`R5` the right), `CMP R5, R4` followed by `JC` branches when the left value
+is greater than the right.
 
 ### Shifts and Rotates
 

@@ -1,5 +1,7 @@
 # `.aex` Executable Format
 
+See also: [Architecture and ISA](architecture-and-isa.md) · [Assembly Language Guide](assembly-language.md) · [README](../README.md)
+
 An AETHER-16 executable is a 16-byte header followed by a machine-code payload.
 
 ## Layout
@@ -41,25 +43,17 @@ struct Header
 
 ## Build Behavior
 
-The CLI assembles source files automatically:
+The CLI assembles source files automatically and replaces the source extension with `.aex`:
 
 ```bash
 ./build/aether_cli program.asm
 ```
 
-It writes:
+This writes `program.aex` beside the source. The image is written only if assembly succeeds.
 
-```text
-program.aex
-```
+The GUI saves the matching `.aex` beside the saved `.asm` file when **Assemble & Load** succeeds.
 
-The source extension is replaced by `.aex`:
-
-```text
-program.txt -> program.aex
-program.asm -> program.aex
-main.src    -> main.aex
-```
+For example, `program.txt` produces `program.aex`.
 
 The image can be loaded directly:
 
@@ -79,6 +73,8 @@ The loader verifies:
 6. File size equals header plus payload.
 7. Payload fits in the 64 KiB address space.
 8. Memory loading succeeds.
+
+The loader does not check whether the entry point falls inside the payload. If it points to an address that does not contain a valid program, execution may fault or run unintended instructions.
 
 ## Payload Layout
 

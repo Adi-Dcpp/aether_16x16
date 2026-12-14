@@ -1,5 +1,7 @@
 # AETHER-16 Assembly Language Guide
 
+See also: [Architecture and ISA](architecture-and-isa.md) · [AEX Format](aex-format.md) · [README](../README.md)
+
 ## Source Rules
 
 - One instruction or label is normally written per line.
@@ -40,7 +42,7 @@ PC, SP, IR, flags, cycles, and halt/fault state are CPU state rather than genera
 | Character | `'A'` |
 | Underscores | `0xFF_FF`, `1_000` |
 
-Character literals resolve to the unsigned byte value of the character.
+Character literals contain exactly one source byte and resolve to its unsigned value. Escape sequences are not supported.
 
 ```asm
 MOV R0, 'A'
@@ -82,6 +84,8 @@ An undefined constant or label reference produces an assembler diagnostic.
 
 The current expression system supports only a literal or one named symbol. It does not support expressions such as `BASE+2`.
 
+`.equ` is the only supported assembler directive. There are no data or section directives such as `.byte`, `.word`, or `.org`.
+
 ## Labels
 
 A label ends with `:`:
@@ -98,7 +102,7 @@ JNZ loop
 CALL function
 ```
 
-Labels are resolved against the configured load address. The default load address is `0x0000`.
+Labels resolve to absolute 16-bit addresses based on the configured load address, which defaults to `0x0000`. Branch and call targets are absolute; the assembler does not generate PC-relative branches.
 
 ## Operand Forms
 

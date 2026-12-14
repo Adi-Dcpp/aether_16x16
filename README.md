@@ -1,8 +1,9 @@
 # AETHER-16
 
-A custom 16-bit CPU emulator and assembler written in C++20.
+AETHER-16 is an educational 16-bit CPU emulator, assembler, command-line
+debugger, and Qt/QML playground written in C++20.
 
-AETHER-16 includes a two-pass assembler, 16 general-purpose registers, little-endian memory, an instruction-level CPU emulator, `.aex` executable files, and an interactive debugger.
+It includes a two-pass assembler, 16 general-purpose registers, a 64 KiB memory map, an instruction-level CPU emulator, and the `.aex` executable format.
 
 ## Features
 
@@ -14,7 +15,7 @@ AETHER-16 includes a two-pass assembler, 16 general-purpose registers, little-en
 - Labels and forward-resolved constants
 - Decimal, hexadecimal, binary, character, and signed literals
 - `.aex` executable format
-- Normal and interactive debugger execution
+- Normal execution and an interactive CLI debugger
 - Breakpoints, register display, memory dump, single-step, and instruction inspection
 - Execution limit for infinite-loop protection
 
@@ -31,18 +32,24 @@ AETHER-16 includes a two-pass assembler, 16 general-purpose registers, little-en
 - C++20 compiler such as GCC or Clang
 - CMake 3.16 or newer
 - Ninja or Make
-- Qt 6.2 or newer with the Quick, Quick Controls 2, and Widgets modules (for the GUI)
+- Qt 6.2 or newer with Quick, Quick Controls 2, and Widgets (for the GUI)
 
-Ubuntu/Debian:
+Ubuntu/Debian packages:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build
+sudo apt install build-essential cmake ninja-build qt6-base-dev \
+  qt6-declarative-dev qml6-module-qtquick \
+  qml6-module-qtquick-controls qml6-module-qtquick-layouts
 ```
 
 ### Windows
 
-Install Visual Studio 2022 with C++ build tools and CMake.
+Install Visual Studio 2022 with the C++ build tools and CMake, plus Qt 6.2 or
+newer with the Quick, Quick Controls 2, and Widgets components. Use a Qt kit
+built for the same compiler as Visual Studio. If CMake cannot locate Qt, set
+`CMAKE_PREFIX_PATH` to the kit directory, for example
+`C:/Qt/6.x.x/msvc2022_64`.
 
 ### macOS
 
@@ -50,6 +57,8 @@ Install Visual Studio 2022 with C++ build tools and CMake.
 xcode-select --install
 brew install cmake ninja
 ```
+
+Install Qt 6.2 or newer with Quick, Quick Controls 2, and Widgets using the Qt installer.
 
 ## Build
 
@@ -60,20 +69,29 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ```
 
-The default build creates both `aether_cli` and `aether_playground`. To build
-only the CLI without Qt installed:
+For a multi-configuration generator such as Visual Studio:
+
+```bash
+cmake -S . -B build
+cmake --build build --config Release
+```
+
+The default build creates `aether_cli` and `aether_playground`. To build only the CLI without Qt installed:
 
 ```bash
 cmake -S . -B build -DAETHER_BUILD_QML=OFF
 cmake --build build
 ```
 
-Without Ninja:
+Run the registered tests after building the GUI:
 
 ```bash
-cmake -S . -B build
-cmake --build build
+ctest --test-dir build --output-on-failure
 ```
+
+The current CTest suite checks the GUI bridge's source-file workflow and `.aex`
+output location. It does not provide comprehensive CPU or assembler test
+coverage.
 
 The build produces:
 
@@ -82,27 +100,11 @@ build/aether_cli
 build/aether_playground
 ```
 
-On Windows the executable is normally `build/aether_cli.exe` or under the selected configuration directory.
+On Windows, executables have the `.exe` extension and may be under a configuration directory such as `build/Release`.
 
-## Run an Example
+## Quick Start
 
-Fibonacci:
-
-```bash
-./build/aether_cli examples/fib.asm
-```
-
-Bubble Sort:
-
-```bash
-./build/aether_cli examples/bubble_sort.asm
-```
-
-A normal run prints the halted or faulted CPU state.
-
-## Write, Assemble, and Run a Program
-
-Create `hello.asm`:
+Save the following as `hello.asm` in the repository root:
 
 ```asm
 .equ LIMIT, 3
@@ -117,13 +119,13 @@ loop:
     HALT
 ```
 
-Run it:
+Assemble and run it:
 
 ```bash
 ./build/aether_cli hello.asm
 ```
 
-The assembler writes `hello.aex`. It can then be loaded directly:
+The CLI writes `hello.aex` beside the source file. Load the executable directly with:
 
 ```bash
 ./build/aether_cli hello.aex
@@ -132,7 +134,7 @@ The assembler writes `hello.aex`. It can then be loaded directly:
 ## Interactive Debugger
 
 ```bash
-./build/aether_cli --debug examples/bubble_sort.asm
+./build/aether_cli --debug hello.asm
 ```
 
 | Command | Description |
@@ -192,57 +194,17 @@ Usage: aether_cli [--debug|-d] <program.asm|program.txt|program.aex>
 - Source files are assembled and written beside the source as a `.aex` file.
 - The source extension is replaced. For example, `program.txt` becomes `program.aex`.
 - Normal execution stops on HALT or fault.
-- Normal and debugger `run` execution stop after 10 million instructions.
+- Normal execution and the CLI debugger's `run` command stop after 10 million instructions.
+- Each GUI **Run** action is capped at 100,000 instructions.
 
-## Example: Fibonacci
-
-[examples/fib.asm](examples/fib.asm):
-
-```asm
-.equ COUNT, 6
-
-MOV R0, 0
-MOV R1, 1
-MOV R2, COUNT
-
-loop:
-    MOV R3, R0
-    ADD R3, R1
-    MOV R0, R1
-    MOV R1, R3
-    DEC R2
-    JNZ loop
-    HALT
-```
-
-## Example: Bubble Sort
-
-[examples/bubble_sort.asm](examples/bubble_sort.asm) sorts:
-
-```text
-34, 7, 89, 12, 5
-```
-
-The result in RAM starting at `0x8000` is:
-
-```text
-5, 7, 12, 34, 89
-```
-
-Inspect it with:
-
-```text
-run
-mem 0x8000 10
-```
+The GUI includes built-in presets for a Fibonacci loop, RAM access, stack and subroutine operations, and a Flash write fault.
 
 ## Project Structure
 
 ```text
 .
-├── app/                 CLI and debugger
+├── app/                 CLI, GUI, and debugger
 ├── docs/                Detailed project documentation
-├── examples/            Assembly examples and generated AEX files
 ├── include/aether/      Public headers
 ├── src/                 Core implementation
 ├── CMakeLists.txt
@@ -268,11 +230,11 @@ int main()
     if (!result.ok())
         return 1;
 
-    const std::size_t payload_offset = aether::aex::kHeaderSize;
-    memory.load_bytes(
-        result.aex_image.header.load_address,
-        result.aex_image.bytes.data() + payload_offset,
-        result.aex_image.bytes.size() - payload_offset);
+    if (!memory.load_bytes(
+            result.aex_image.header.load_address,
+            result.code.data(),
+            result.code.size()))
+        return 1;
 
     aether::cpu::Cpu cpu(memory);
     cpu.state().pc = result.aex_image.header.entry_point;
@@ -315,3 +277,14 @@ Possible causes include:
 - Stack misuse
 
 Use `regs`, `next`, `mem`, `break`, and `step`.
+
+## Distribution
+
+This project currently provides source builds, not OS-specific installers or
+self-contained application bundles. Distributing the GUI requires a separate
+package for each target OS, with Qt's runtime and QML dependencies deployed.
+See [Requirements](#requirements) before building from source.
+
+## License
+
+This project is distributed under the [MIT License](LICENSE).
